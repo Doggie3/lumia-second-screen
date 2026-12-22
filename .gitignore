@@ -1,0 +1,19 @@
+# Build output
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.pdb
+*.log
+*.pyc
+__pycache__/
+
+# Local publish output and temporary SDK/tool folders
+dist/
+tools/
+
+# Machine-specific files that stay in the local working copy
+docs/
+使用说明.md
+Lumia 副屏.lnk

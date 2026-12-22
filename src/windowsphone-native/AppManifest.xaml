@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Deployment xmlns="http://schemas.microsoft.com/client/2007/deployment" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" EntryPointAssembly="LumiaSecondScreen" EntryPointType="LumiaSecondScreen.App" RuntimeVersion="6.7.50308.0">
+  <Deployment.Parts>
+  </Deployment.Parts>
+</Deployment>

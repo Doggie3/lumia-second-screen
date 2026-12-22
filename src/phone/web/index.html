@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no">
+<meta name="format-detection" content="telephone=no">
+<meta name="msapplication-tap-highlight" content="no">
+<title>Lumia 副屏</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: #000; color: #eaf3ff;
+    font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    -ms-user-select: none; user-select: none; -webkit-user-select: none;
+    -ms-touch-action: none; touch-action: none; -ms-content-zooming: none;
+    -ms-overflow-style: none;
+  }
+  #stage {
+    position: fixed; left: 0; top: 0; right: 0; bottom: 0;
+    background: #000; overflow: hidden; -ms-touch-action: none; touch-action: none;
+  }
+  .screen {
+    position: absolute; display: block; left: 0; top: 0; width: 100%; height: 100%;
+    max-width: none; max-height: none; border: 0; padding: 0; margin: 0;
+    background: #000; -ms-interpolation-mode: bicubic; image-rendering: auto;
+    -webkit-user-drag: none; -ms-user-select: none; visibility: hidden;
+  }
+  .screen.visible { visibility: visible; }
+  #badge {
+    position: fixed; left: 12px; top: 12px; z-index: 5; height: 26px; line-height: 26px;
+    padding: 0 11px; border-radius: 13px; background: rgba(7, 14, 26, .68);
+    border: 1px solid rgba(126, 219, 255, .24); color: #a9c5db;
+    font-size: 12px; letter-spacing: .3px; opacity: 0;
+    transition: opacity .5s ease; -ms-transition: opacity .5s ease;
+  }
+  #badge.show { opacity: 1; }
+  #dot {
+    display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    background: #f59e0b; margin-right: 6px; vertical-align: 1px;
+  }
+  #badge.live #dot { background: #34d399; box-shadow: 0 0 8px #34d399; }
+  #hint {
+    position: fixed; left: 0; right: 0; bottom: 22px; z-index: 4; text-align: center;
+    pointer-events: none; -ms-pointer-events: none; opacity: 0;
+    transition: opacity .7s ease; -ms-transition: opacity .7s ease;
+  }
+  #hint.show { opacity: 1; }
+  #hint span {
+    display: inline-block; max-width: 90%; padding: 8px 16px; border-radius: 16px;
+    background: rgba(7, 14, 26, .72); color: #bfd7ea; font-size: 12px; line-height: 18px;
+  }
+  #veil {
+    position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 10;
+    background: radial-gradient(circle at 50% 32%, #13253e 0%, #080e19 48%, #03060b 100%);
+    text-align: center; display: none;
+  }
+  #veil.show { display: block; }
+  #veil .box { position: absolute; left: 0; right: 0; top: 50%; margin-top: -160px; padding: 0 30px; }
+  #veil .logo {
+    width: 66px; height: 66px; line-height: 66px; margin: 0 auto 22px auto;
+    border-radius: 16px; background: #0ea5c6; color: #ffffff;
+    font-size: 32px; font-weight: 300; font-family: "Segoe UI Light", "Segoe UI", sans-serif;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .45);
+  }
+  #stateTitle { font-size: 22px; font-weight: 300; color: #f1f8ff; margin-bottom: 10px; }
+  #stateDetail { font-size: 13px; color: #8ea8bf; line-height: 20px; margin-bottom: 22px; }
+  #retry {
+    display: inline-block; padding: 9px 27px; border-radius: 20px;
+    border: 1px solid #2ebbd8; background: #0e7490; color: #eafcff;
+    font-size: 14px; font-family: inherit; cursor: pointer;
+  }
+  #retry:active { background: #0891b2; }
+  .spin {
+    width: 24px; height: 24px; margin: 16px auto 0 auto; border-radius: 50%;
+    border: 2px solid rgba(103, 232, 249, .2); border-top-color: #67e8f9;
+    animation: spin 1s linear infinite; -ms-animation: spin 1s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @-ms-keyframes spin { to { -ms-transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+  <div id="stage">
+    <img id="screenA" class="screen" alt="电脑屏幕实时画面" draggable="false">
+    <img id="screenB" class="screen" alt="" draggable="false">
+  </div>
+  <div id="badge"><span id="dot"></span><span id="badgeText">正在连接</span></div>
+  <div id="hint"><span>轻触画面可操作电脑 · 请把手机横过来，桌面会铺满屏幕</span></div>
+  <div id="veil" class="show">
+    <div class="box">
+      <div class="logo">L</div>
+      <div id="stateTitle">正在连接电脑…</div>
+      <div id="stateDetail">请确认电脑上的「Lumia 副屏」正在运行，<br>并且手机和电脑连接同一个 Wi-Fi。</div>
+      <div id="spinner" class="spin"></div>
+      <button id="retry" type="button" style="display:none">重新连接</button>
+    </div>
+  </div>
+  <script>
+  (function () {
+    "use strict";
+    function byId(id) { return document.getElementById(id); }
+    var stage = byId("stage"), imgA = byId("screenA"), imgB = byId("screenB"), veil = byId("veil");
+    var screens = { A: imgA, B: imgB };
+    var activeKey = "A";
+    var stateTitle = byId("stateTitle"), stateDetail = byId("stateDetail");
+    var spinner = byId("spinner"), retry = byId("retry");
+    var badge = byId("badge"), badgeText = byId("badgeText"), hint = byId("hint");
+
+    var token = "";
+    var pairs = window.location.search.replace(/^\?/, "").split("&");
+    for (var i = 0; i < pairs.length; i++) {
+      var kv = pairs[i].split("=");
+      if (kv[0] === "k") { try { token = decodeURIComponent(kv.slice(1).join("=")); } catch (e) { token = kv[1] || ""; } }
+    }
+
+    var connected = false, loading = false;
+    var frameAspect = 9 / 16, reportedLandscape = null, hintShown = false;
+    var pollTimer = null, pollGeneration = 0, inFlight = null, requestSerial = 0, requestWatchdog = null;
+    var failures = 0, badgeHideTimer = null, resizeStatusTimer = null;
+    var activePointer = null, lastMoveSent = 0, lastX = -1, lastY = -1;
+    var statusStarted = false;
+
+    function api(path, body) {
+      var join = path.indexOf("?") >= 0 ? "&" : "?";
+      var url = path + join + "k=" + encodeURIComponent(token);
+      var xhr = new XMLHttpRequest();
+      xhr.open(body === null || typeof body === "undefined" ? "GET" : "POST", url, true);
+      if (body) { xhr.setRequestHeader("Content-Type", "application/x-www-form-urlencoded"); }
+      return xhr;
+    }
+
+    function currentImage() { return activeKey === "A" ? imgA : imgB; }
+
+    function showBadge(text, live) {
+      badgeText.innerHTML = text;
+      badge.className = live ? "show live" : "show";
+      if (badgeHideTimer) { clearTimeout(badgeHideTimer); }
+      if (live) { badgeHideTimer = setTimeout(function () { badge.className = "live"; }, 4500); }
+    }
+
+    function layout() {
+      var vw = window.innerWidth, vh = window.innerHeight;
+      if (!vw || !vh) { return; }
+      var aspect = frameAspect > 0 ? frameAspect : 9 / 16;
+      var w, h;
+      if (vw / vh > aspect) { h = vh; w = Math.round(vh * aspect); }
+      else { w = vw; h = Math.round(vw / aspect); }
+      if (w > vw) { w = vw; h = Math.round(vw / aspect); }
+      if (h > vh) { h = vh; w = Math.round(vh * aspect); }
+      for (var key in screens) {
+        if (!screens.hasOwnProperty(key)) { continue; }
+        var el = screens[key];
+        el.style.width = w + "px";
+        el.style.height = h + "px";
+        el.style.left = Math.floor((vw - w) / 2) + "px";
+        el.style.top = Math.floor((vh - h) / 2) + "px";
+      }
+    }
+
+    function requestStatus(callback) {
+      var xhr = api("/api/status", null);
+      xhr.onreadystatechange = function () {
+        if (xhr.readyState !== 4) { return; }
+        if (xhr.status === 200) {
+          try {
+            var st = JSON.parse(xhr.responseText);
+            if (st.width > 0 && st.height > 0) { frameAspect = st.width / st.height; layout(); }
+            if (callback) { callback(st); }
+          } catch (e) { }
+        }
+      };
+      xhr.onerror = function () { };
+      xhr.send(null);
+    }
+
+    function currentLandscape() { return window.innerWidth > window.innerHeight; }
+
+    function reportOrientation() {
+      var land = currentLandscape();
+      if (land === reportedLandscape) { return; }
+      reportedLandscape = land;
+      var xhr = api("/api/client?o=" + (land ? "landscape" : "portrait"), null);
+      xhr.onreadystatechange = function () {
+        if (xhr.readyState !== 4) { return; }
+        setTimeout(function () { requestStatus(function () { layout(); }); }, 320);
+      };
+      xhr.send(null);
+    }
+
+    function showProblem(title, detail, allowRetry) {
+      stateTitle.innerHTML = title;
+      stateDetail.innerHTML = detail;
+      veil.className = "show";
+      spinner.style.display = allowRetry ? "none" : "block";
+      retry.style.display = allowRetry ? "inline-block" : "none";
+      showBadge("未连接", false);
+    }
+
+    function hideVeil() { veil.className = ""; }
+
+    function scheduleNext(delay) {
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+      var generation = ++pollGeneration;
+      pollTimer = setTimeout(function () {
+        if (generation !== pollGeneration) { return; }
+        pollTimer = null;
+        requestFrame();
+      }, delay);
+    }
+
+    function requestFrame() {
+      if (inFlight) { return; }
+      var target = (activeKey === "A") ? imgB : imgA;
+      var serial = ++requestSerial;
+      inFlight = target;
+      target.onload = function () {
+        if (inFlight !== target) { return; }
+        if (requestWatchdog) { clearTimeout(requestWatchdog); requestWatchdog = null; }
+        inFlight = null;
+        onFrameLoaded(target);
+      };
+      target.onerror = function () {
+        if (inFlight !== target) { return; }
+        if (requestWatchdog) { clearTimeout(requestWatchdog); requestWatchdog = null; }
+        inFlight = null;
+        onFrameFailed();
+      };
+      requestWatchdog = setTimeout(function () {
+        if (inFlight !== target) { return; }
+        requestWatchdog = null;
+        target.onload = null;
+        target.onerror = null;
+        inFlight = null;
+        try { target.src = "about:blank"; } catch (e) { }
+        onFrameFailed();
+      }, 4500);
+      target.src = "/snapshot.jpg?k=" + encodeURIComponent(token) + "&n=" + (new Date()).getTime() + "_" + serial;
+    }
+
+    function onFrameLoaded(target) {
+      var wasConnected = connected;
+      connected = true; loading = false; failures = 0;
+      if (target.naturalWidth > 0 && target.naturalHeight > 0) {
+        frameAspect = target.naturalWidth / target.naturalHeight;
+      }
+      var previous = screens[activeKey];
+      if (previous !== target) {
+        previous.style.visibility = "hidden";
+        previous.className = "screen";
+      }
+      activeKey = target === imgA ? "A" : "B";
+      target.style.visibility = "visible";
+      target.className = "screen visible";
+      layout();
+      if (!wasConnected) {
+        hideVeil();
+        showBadge("● 已连接 · 实时画面", true);
+        if (!hintShown) {
+          hintShown = true;
+          hint.className = "show";
+          setTimeout(function () { hint.className = ""; }, 4200);
+        }
+        reportOrientation();
+        requestStatus(function () { layout(); });
+        if (!statusStarted) {
+          statusStarted = true;
+          setInterval(function () { if (connected) { requestStatus(function () { layout(); }); } }, 4000);
+        }
+      }
+      scheduleNext(70);
+    }
+
+    function onFrameFailed() {
+      connected = false; loading = false; failures++;
+      var detail = "暂时连不上电脑，正在重试… 请确认电脑上的「Lumia 副屏」仍在运行。";
+      if (failures >= 3) {
+        detail = "连不上电脑。请确认「Lumia 副屏」正在运行，手机和电脑在同一个 Wi-Fi，并且电脑端显示的配对地址没有变化。";
+      }
+      showProblem("暂时连不上电脑", detail, true);
+      scheduleNext(Math.min(2000, 350 + failures * 250));
+    }
+
+    function beginConnect() {
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+      pollGeneration++;
+      if (requestWatchdog) { clearTimeout(requestWatchdog); requestWatchdog = null; }
+      inFlight = null; failures = 0; connected = false; loading = true;
+      reportedLandscape = null; frameAspect = 9 / 16;
+      imgA.className = "screen"; imgB.className = "screen";
+      imgA.style.visibility = "hidden"; imgB.style.visibility = "hidden";
+      veil.className = "show"; spinner.style.display = "block"; retry.style.display = "none";
+      stateTitle.innerHTML = "正在连接电脑…";
+      stateDetail.innerHTML = "请确认电脑上的「Lumia 副屏」正在运行，<br>并且手机和电脑连接同一个 Wi-Fi。";
+      showBadge("正在连接", false);
+      layout();
+      reportOrientation();
+      requestStatus(function () { layout(); });
+      scheduleNext(60);
+    }
+
+    retry.onclick = function (ev) {
+      if (ev && ev.preventDefault) { ev.preventDefault(); }
+      beginConnect();
+      return false;
+    };
+
+    function onResize() {
+      layout();
+      reportOrientation();
+      if (resizeStatusTimer) { clearTimeout(resizeStatusTimer); }
+      resizeStatusTimer = setTimeout(function () { requestStatus(function () { layout(); }); }, 450);
+    }
+    window.addEventListener("resize", function () { setTimeout(onResize, 80); }, false);
+    window.addEventListener("orientationchange", function () { setTimeout(onResize, 240); }, false);
+
+    function sendRawTouch(action, x, y) {
+      if (!connected || !token) { return; }
+      if (x < 0) { x = 0; } if (x > 1) { x = 1; }
+      if (y < 0) { y = 0; } if (y > 1) { y = 1; }
+      lastX = x; lastY = y;
+      var body = "x=" + encodeURIComponent(x.toFixed(5)) + "&y=" + encodeURIComponent(y.toFixed(5)) + "&action=" + action;
+      var xhr = api("/touch", body);
+      xhr.onreadystatechange = function () { };
+      xhr.onerror = function () { };
+      try { xhr.send(body); } catch (e) { }
+    }
+
+    function sendTouch(action, clientX, clientY) {
+      if (!connected || !token) { return; }
+      var img = currentImage();
+      var rect = img.getBoundingClientRect();
+      if (!rect.width || !rect.height) { return; }
+      sendRawTouch(action, (clientX - rect.left) / rect.width, (clientY - rect.top) / rect.height);
+    }
+
+    function pointerXY(ev) {
+      var t = (ev.changedTouches && ev.changedTouches.length) ? ev.changedTouches[0] : ev;
+      return { x: t.clientX, y: t.clientY, id: (t.pointerId !== undefined ? t.pointerId : (t.identifier !== undefined ? t.identifier : 1)) };
+    }
+
+    function beginTouch(ev) {
+      if (!connected) { return; }
+      var p = pointerXY(ev);
+      if (activePointer !== null) { return; }
+      var rect = currentImage().getBoundingClientRect();
+      if (p.x < rect.left || p.x > rect.right || p.y < rect.top || p.y > rect.bottom) { return; }
+      activePointer = p.id; lastMoveSent = 0;
+      if (ev.preventDefault) { ev.preventDefault(); }
+      sendTouch("down", p.x, p.y);
+    }
+
+    function moveTouch(ev) {
+      if (activePointer === null) { return; }
+      var p = pointerXY(ev);
+      if (p.id !== activePointer) { return; }
+      if (ev.preventDefault) { ev.preventDefault(); }
+      var now = (new Date()).getTime();
+      if (now - lastMoveSent < 32) { return; }
+      lastMoveSent = now;
+      sendTouch("move", p.x, p.y);
+    }
+
+    function endTouch(ev, cancel) {
+      if (activePointer === null) { return; }
+      var p = pointerXY(ev);
+      if (p.id !== activePointer) { return; }
+      activePointer = null;
+      if (ev.preventDefault) { ev.preventDefault(); }
+      sendTouch(cancel ? "cancel" : "up", p.x, p.y);
+    }
+
+    var usePointer = !!window.PointerEvent;
+    var hasMsPointer = !!window.MSPointerEvent;
+    var downEvent = usePointer ? "pointerdown" : (hasMsPointer ? "MSPointerDown" : "mousedown");
+    var moveEvent = usePointer ? "pointermove" : (hasMsPointer ? "MSPointerMove" : "mousemove");
+    var upEvent = usePointer ? "pointerup" : (hasMsPointer ? "MSPointerUp" : "mouseup");
+    var cancelEvent = usePointer ? "pointercancel" : "MSPointerCancel";
+    stage.addEventListener(downEvent, beginTouch, false);
+    window.addEventListener(moveEvent, moveTouch, false);
+    window.addEventListener(upEvent, function (ev) { endTouch(ev, false); }, false);
+    if (usePointer || hasMsPointer) {
+      window.addEventListener(cancelEvent, function (ev) { endTouch(ev, true); }, false);
+    }
+    window.addEventListener("blur", function () { if (activePointer !== null) { activePointer = null; sendRawTouch("cancel", lastX < 0 ? 0 : lastX, lastY < 0 ? 0 : lastY); } }, false);
+    stage.addEventListener("contextmenu", function (ev) { if (ev.preventDefault) { ev.preventDefault(); } return false; }, false);
+    stage.addEventListener("dragstart", function (ev) { if (ev.preventDefault) { ev.preventDefault(); } return false; }, false);
+
+    layout();
+    beginConnect();
+  })();
+  </script>
+</body>
+</html>
