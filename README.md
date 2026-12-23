@@ -41,8 +41,8 @@ scripts/build-winrt.ps1    新 WinRT Appx 重建脚本
 
 GitHub Releases 提供以下构建产物：
 
-- `LumiaSecondScreen-1.4.1-generic.xap`：Silverlight 原生手机 App 通用包（1.4.1.0；默认地址是占位符，安装后在「设置」里粘贴自己的主机地址即可）
-- `LumiaSecondScreen-h264-1.4.1.appx`：WinRT 原生手机 App「Lumia 副屏 H.264」（1.4.1.0，四页界面，H.264 硬件解码）
+- `LumiaSecondScreen-1.4.2-generic.xap`：Silverlight 原生手机 App 通用包（1.4.2.0；默认地址是占位符，安装后在「设置」里粘贴自己的主机地址即可）
+- `LumiaSecondScreen-h264-1.4.2.appx`：WinRT 原生手机 App「Lumia 副屏 H.264」（1.4.2.0，四页界面，H.264 硬件解码）
 - `LumiaSecondScreen-host-win-x64.zip`：Windows 主机发布包（含 FFmpeg、虚拟显示驱动/DisplayConfig 资源；不含个人配置，首次启动自动生成配对码）
 - `SHA256SUMS.txt`：以上文件的 SHA-256 校验值
 
@@ -53,7 +53,7 @@ GitHub Releases 提供以下构建产物：
 - 主机新增令牌保护的 `GET /live.h264?k=…` 路由；手机连接时按当前主屏/扩展屏的屏幕矩形启动 FFmpeg（gdigrab → h264_nvenc → Annex-B H.264）。仅支持屏幕来源，单个窗口来源仍走原来的 MJPEG。
 - 安装 `dist\LumiaSecondScreen-h264.appx`（显示名「Lumia 副屏 H.264」）。App 提供和 Silverlight 版对应的四页原生界面（主页 / 设置 / 安全区 / 帮助）。启动后按保存的地址自动进入 H.264 播放；按手机返回键或右上角悬浮「菜单」回到主界面，在「设置」粘贴主机窗口复制的完整地址即可更换配对。
 - 手机端用 `StreamSocket` 读取流，增量按 AUD 拆 H.264 访问单元，经内嵌 `MediaStreamSource` + `MediaElement` 解码显示；安全区长宽留白和悬浮菜单按钮与 Silverlight 版一致。手指点按/拖动通过 Pointer 事件转发到主机 `/touch`；主机端隐藏任务栏、光标复位等行为与原来一致。
-- 低延迟与长时间稳定：H.264 采集为 29fps（给手机解码留出余量），NVENC GOP=10；手机端队列超过 18 帧时清空旧帧并等待下一个关键帧重新开始，时间戳按实际经过时间计算。正常播放时队列保持 0–3 帧，不再出现每隔约 84 秒就开始反复丢帧的长时间卡顿。
+- 低延迟与长时间稳定：H.264 采集为 28fps（给手机解码留出余量），NVENC GOP=10。手机端样本队列超过 18 帧时**自动重建整个播放器并重连**（等价于自动重进 App），避免 MediaElement 长时间播放后消费变慢、以及旧“清空并等关键帧”软重置造成的时间戳缺口；正常播放时队列保持 0–3 帧。
 - 源码在 `src/windowsphone-winrt/`。重新构建：`powershell -ExecutionPolicy Bypass -File .\scripts\build-winrt.ps1`。它用 VS18 MSBuild 编译纯 C# 工程，再调用 Windows 8.1 的 MakePri/MakeAppx；VS18 对旧 WP8.1 清单报的 APPX0501 会被脚本跳过（会检查 exe 是否产出），最终产出 `dist\LumiaSecondScreen-h264.appx`。
 - FFmpeg 使用 [Gyan.dev essentials build](https://www.gyan.dev/ffmpeg/builds/)（约 110MB）；分发时请遵守其许可证。由于超过 GitHub 100MB 单文件限制，`resources/h264/ffmpeg.exe` 放在 Release 的主机 zip 中而不提交到 git；从源码构建时请把它从 Release zip 解压回该路径（许可证和 README 已在仓库中）。
 

@@ -12,8 +12,8 @@
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <ApplicationDefaultFont>Microsoft YaHei UI, 9.5pt</ApplicationDefaultFont>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
-    <Version>1.4.1</Version>
-    <FileVersion>1.4.1.0</FileVersion>
+    <Version>1.4.2</Version>
+    <FileVersion>1.4.2.0</FileVersion>
     <AssemblyTitle>Lumia 副屏</AssemblyTitle>
     <Product>Lumia Second Screen</Product>
     <Description>把 Windows 桌面或单个窗口实时显示在 Windows Phone 8.1 手机上</Description>

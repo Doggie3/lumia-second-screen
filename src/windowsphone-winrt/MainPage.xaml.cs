@@ -106,7 +106,7 @@ namespace LumiaH264Probe
         private string _streamToken = Token;
         private ulong _sampleIndex;
         private bool _keyFrame;
-        private bool _needKeyFrame;
+        private bool _restartScheduled;
         private DateTime _playbackStartUtc;
         private bool _headersDone;
         private bool _statusStarted;
@@ -678,7 +678,7 @@ namespace LumiaH264Probe
             _headers.SetLength(0);
             _sampleIndex = 0;
             _keyFrame = false;
-            _needKeyFrame = false;
+            _restartScheduled = false;
             _playbackStartUtc = DateTime.UtcNow;
             _headersDone = false;
         }
@@ -801,15 +801,11 @@ namespace LumiaH264Probe
             _keyFrame = false;
             if (!_viewerActive) return;
             ulong index = _sampleIndex++;
-            if (_needKeyFrame)
-            {
-                if (!key) return;
-                _needKeyFrame = false;
-            }
             MediaStreamSample sample = MediaStreamSample.CreateFromBuffer(
                 data.AsBuffer(), DateTime.UtcNow - _playbackStartUtc);
-            sample.Duration = TimeSpan.FromMilliseconds(1000.0 / 29.0);
+            sample.Duration = TimeSpan.FromMilliseconds(1000.0 / 28.0);
             sample.KeyFrame = key;
+            bool requestRestart = false;
             lock (_gate)
             {
                 if (_pendingRequest != null)
@@ -822,15 +818,33 @@ namespace LumiaH264Probe
                 else
                 {
                     _samples.Enqueue(new QueuedSample { Sample = sample, KeyFrame = key });
-                    if (_samples.Count > 18)
+                    if (_samples.Count > 18 && !_restartScheduled)
                     {
-                        Log("latency reset; queued=" + _samples.Count + "; waiting for next keyframe");
+                        _restartScheduled = true;
+                        requestRestart = true;
                         _samples.Clear();
-                        _needKeyFrame = true;
                     }
                 }
             }
+            if (requestRestart)
+            {
+                Log("queue backlog; auto-restarting viewer");
+                var ignored = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, delegate
+                {
+                    RestartViewer();
+                });
+            }
             if (index < 12) Log("sample " + index + " key=" + key + " bytes=" + data.Length + " queued=" + _samples.Count);
+        }
+
+        private void RestartViewer()
+        {
+            _restartScheduled = false;
+            if (!_viewerActive) return;
+            Log("auto-rebuilding viewer");
+            string address = _hostUrl;
+            ReturnToSetup("");
+            StartViewer(address);
         }
 
         private void OnSampleRequested(MediaStreamSource sender, MediaStreamSourceSampleRequestedEventArgs args)
@@ -889,6 +903,7 @@ namespace LumiaH264Probe
 
         private void ReturnToSetup(string message)
         {
+            _restartScheduled = false;
             if (_pointerActive)
             {
                 _pointerActive = false;
