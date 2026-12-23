@@ -118,7 +118,7 @@ internal sealed class H264StreamService
         return new[]
         {
             "-hide_banner", "-loglevel", "warning", "-nostdin",
-            "-f", "gdigrab", "-framerate", "30", "-draw_mouse", showCursor ? "1" : "0",
+            "-f", "gdigrab", "-framerate", "29", "-draw_mouse", showCursor ? "1" : "0",
             "-offset_x", rect.Left.ToString(), "-offset_y", rect.Top.ToString(),
             "-video_size", rect.Width + "x" + rect.Height, "-i", "desktop", "-an",
             "-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ll",

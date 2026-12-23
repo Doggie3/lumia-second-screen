@@ -808,7 +808,7 @@ namespace LumiaH264Probe
             }
             MediaStreamSample sample = MediaStreamSample.CreateFromBuffer(
                 data.AsBuffer(), DateTime.UtcNow - _playbackStartUtc);
-            sample.Duration = TimeSpan.FromMilliseconds(1000.0 / 30.0);
+            sample.Duration = TimeSpan.FromMilliseconds(1000.0 / 29.0);
             sample.KeyFrame = key;
             lock (_gate)
             {
@@ -822,25 +822,11 @@ namespace LumiaH264Probe
                 else
                 {
                     _samples.Enqueue(new QueuedSample { Sample = sample, KeyFrame = key });
-                    if (_samples.Count > 8)
+                    if (_samples.Count > 18)
                     {
-                        QueuedSample[] queued = _samples.ToArray();
-                        int lastKey = -1;
-                        for (int i = queued.Length - 1; i >= 0; i--)
-                        {
-                            if (queued[i].KeyFrame) { lastKey = i; break; }
-                        }
+                        Log("latency reset; queued=" + _samples.Count + "; waiting for next keyframe");
                         _samples.Clear();
-                        if (lastKey >= 0)
-                        {
-                            for (int i = lastKey; i < queued.Length; i++) _samples.Enqueue(queued[i]);
-                            Log("latency trim to keyframe; dropped=" + lastKey);
-                        }
-                        else
-                        {
-                            _needKeyFrame = true;
-                            Log("latency trim; waiting for next keyframe");
-                        }
+                        _needKeyFrame = true;
                     }
                 }
             }
