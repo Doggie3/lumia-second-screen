@@ -16,6 +16,8 @@ internal sealed class AppSettings
     public bool InputEnabled { get; set; } = false;
     public bool UsePythonRelay { get; set; } = true;
     public string RelayPython { get; set; } = "";
+    public int DisplayScale { get; set; } = 150;
+    public string VirtualDisplayDeviceName { get; set; } = "";
 
     [JsonIgnore]
     public static string FilePath => Path.Combine(AppContext.BaseDirectory, "config.json");
@@ -45,6 +47,7 @@ internal sealed class AppSettings
         }
         settings.Fps = Math.Clamp(settings.Fps, 5, 30);
         settings.Quality = Math.Clamp(settings.Quality, 35, 95);
+        settings.DisplayScale = Math.Clamp(settings.DisplayScale, 100, 250);
         if (!Enum.IsDefined(typeof(OrientationMode), settings.Orientation))
         {
             settings.Orientation = (int)OrientationMode.FollowPhone;

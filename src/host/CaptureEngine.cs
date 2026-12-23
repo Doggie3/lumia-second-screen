@@ -14,7 +14,7 @@ internal sealed class CaptureEngine : IDisposable
     private Graphics? _sourceGraphics;
     private Bitmap? _outputBitmap;
     private Graphics? _outputGraphics;
-    private CaptureSettings _settings = new(true, IntPtr.Zero, OrientationMode.FollowPhone, false, 15, 62, true, false);
+    private CaptureSettings _settings = new(CaptureSourceKind.PrimaryScreen, IntPtr.Zero, "", OrientationMode.FollowPhone, false, 15, 62, true, false);
     private Rectangle _lastSourceRect;
     private int _lastOutputWidth = 720;
     private int _lastOutputHeight = 1280;
@@ -50,10 +50,20 @@ internal sealed class CaptureEngine : IDisposable
             try
             {
                 Rectangle rect;
-                if (settings.IsScreen)
+                if (settings.SourceKind == CaptureSourceKind.PrimaryScreen)
                 {
-                    rect = SystemInformation.VirtualScreen;
+                    rect = DisplayCatalog.PrimaryBounds;
                     if (rect.Width <= 0 || rect.Height <= 0) return new CaptureResult { Error = "没有可用的主屏幕" };
+                }
+                else if (settings.SourceKind == CaptureSourceKind.ExtendedDisplay)
+                {
+                    var display = DisplayCatalog.Find(settings.DisplayDeviceName);
+                    if (display is null)
+                    {
+                        return new CaptureResult { Error = "扩展显示器已断开，请在电脑端刷新来源后重新选择" };
+                    }
+                    rect = display.Bounds;
+                    if (rect.Width <= 0 || rect.Height <= 0) return new CaptureResult { Error = "扩展显示器尺寸无效" };
                 }
                 else
                 {
@@ -79,7 +89,7 @@ internal sealed class CaptureEngine : IDisposable
                 _lastSourceRect = rect;
                 EnsureSource(rect.Width, rect.Height);
 
-                if (settings.IsScreen)
+                if (settings.SourceKind != CaptureSourceKind.Window)
                 {
                     _sourceGraphics!.CopyFromScreen(rect.Left, rect.Top, 0, 0, rect.Size, CopyPixelOperation.SourceCopy);
                 }
@@ -127,6 +137,26 @@ internal sealed class CaptureEngine : IDisposable
                 };
                 int outWidth = landscape ? 1280 : 720;
                 int outHeight = landscape ? 720 : 1280;
+                // The virtual display is already the "zoomed" source (for example
+                // 411x731 at 175%). Upscaling it to 720x1280 here only made the
+                // JPEG several times larger over the phone's slow Wi-Fi; let the
+                // phone scale it to its screen instead.
+                if (settings.SourceKind == CaptureSourceKind.ExtendedDisplay && !landscape &&
+                    rect.Width <= 720 && rect.Height <= 1280)
+                {
+                    const int smoothWidth = 300;
+                    if (rect.Width > smoothWidth)
+                    {
+                        double factor = (double)smoothWidth / rect.Width;
+                        outWidth = smoothWidth;
+                        outHeight = Math.Max(1, (int)Math.Round(rect.Height * factor));
+                    }
+                    else
+                    {
+                        outWidth = rect.Width;
+                        outHeight = rect.Height;
+                    }
+                }
                 EnsureOutput(outWidth, outHeight);
 
                 float scale = Math.Min((float)outWidth / rect.Width, (float)outHeight / rect.Height);

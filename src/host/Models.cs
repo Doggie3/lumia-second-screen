@@ -9,6 +9,21 @@ internal enum OrientationMode
     Landscape = 2,
 }
 
+internal enum CaptureSourceKind
+{
+    PrimaryScreen = 0,
+    Window = 1,
+    ExtendedDisplay = 2,
+}
+
+internal enum SourceOptionKind
+{
+    PrimaryScreen = 0,
+    Window = 1,
+    ExtendedDisplay = 2,
+    InstallVirtualDisplay = 3,
+}
+
 internal sealed class WindowInfo
 {
     public IntPtr Handle { get; init; }
@@ -20,18 +35,23 @@ internal sealed class WindowInfo
 
 internal sealed class SourceOption
 {
-    public bool IsScreen { get; init; }
+    public SourceOptionKind Kind { get; init; }
     public IntPtr Handle { get; init; }
     public string Key { get; init; } = "";
     public string Title { get; init; } = "";
     public string ProcessName { get; init; } = "";
     public Rectangle Bounds { get; init; }
-    public override string ToString() => IsScreen ? Title : $"{Title}  —  {ProcessName}";
+    public string DisplayDeviceName { get; init; } = "";
+    public bool IsWindow => Kind == SourceOptionKind.Window;
+    public bool IsExtendedDisplay => Kind == SourceOptionKind.ExtendedDisplay;
+    public bool IsInstallOffer => Kind == SourceOptionKind.InstallVirtualDisplay;
+    public override string ToString() => IsWindow ? $"{Title}  —  {ProcessName}" : Title;
 }
 
 internal sealed record CaptureSettings(
-    bool IsScreen,
+    CaptureSourceKind SourceKind,
     IntPtr WindowHandle,
+    string DisplayDeviceName,
     OrientationMode Orientation,
     bool ClientLandscape,
     int MaxFps,
@@ -79,6 +99,8 @@ internal sealed class BridgeStatus
     public bool Landscape { get; set; }
     public string Source { get; set; } = "";
     public double Fps { get; set; }
+    public double SnapshotFps { get; set; }
+    public long SnapshotRequests { get; set; }
     public double LastCaptureMs { get; set; }
     public bool InputEnabled { get; set; }
     public string? LastError { get; set; }

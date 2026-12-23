@@ -24,6 +24,7 @@ internal sealed class MainForm : Form
 
     private ComboBox _sourceCombo = null!;
     private Button _refreshButton = null!;
+    private Button _scaleButton = null!;
     private ComboBox _orientationCombo = null!;
     private NumericUpDown _fpsNumeric = null!;
     private TrackBar _qualityTrack = null!;
@@ -61,11 +62,16 @@ internal sealed class MainForm : Form
     private double _fps;
     private string _accessUrl = "";
     private readonly List<string> _lanUrls = new();
+    private string _appliedSourceKey = "screen";
+    private IntPtr _appliedSourceHandle;
+    private bool _installingDisplay;
+    private bool _changingDisplayScale;
 
     public MainForm()
     {
         _settings = AppSettings.Load();
-        _currentSettings = new CaptureSettings(true, IntPtr.Zero, OrientationMode.FollowPhone, false,
+        VirtualDisplayPowerService.Set(true, message => _logMessage = message);
+        _currentSettings = new CaptureSettings(CaptureSourceKind.PrimaryScreen, IntPtr.Zero, "", OrientationMode.FollowPhone, false,
             _settings.Fps, _settings.Quality, _settings.ShowCursor, _settings.InputEnabled);
         _injector = new InputInjector(_capture);
         _relayPython = _settings.UsePythonRelay ? FindRelayPython(_settings) : null;
@@ -160,7 +166,13 @@ internal sealed class MainForm : Form
         _refreshButton.Size = new Size(58, 34);
         _refreshButton.Click += (_, _) => OnRefreshSources();
         left.Controls.Add(_refreshButton);
-        AddLabel(left, "整个屏幕或单独的窗口；窗口可以留在电脑上，同时在手机显示。", 22, 84, 388, 20, 8.5f, FontStyle.Regular, UiTheme.Muted);
+        AddLabel(left, "① 窗口投射　② 扩展显示器", 22, 84, 236, 20, 8.5f, FontStyle.Regular, UiTheme.Muted);
+        _scaleButton = UiTheme.MakeButton("缩放 150%", small: true);
+        _scaleButton.Location = new Point(264, 80);
+        _scaleButton.Size = new Size(146, 26);
+        _scaleButton.Visible = false;
+        _scaleButton.Click += async (_, _) => await OnDisplayScaleClickedAsync();
+        left.Controls.Add(_scaleButton);
         AddDivider(left, 116);
 
         AddLabel(left, "画面方向", 22, 132, 200, 22, 10f, FontStyle.Bold, UiTheme.Text);
@@ -250,7 +262,8 @@ internal sealed class MainForm : Form
         _logLine.Text = "准备启动…";
 
         _toolTip.SetToolTip(_inputCheck, "开启后，在手机画面上轻触或滑动会把鼠标点击发送回电脑。仅在可信网络中使用。");
-        _toolTip.SetToolTip(_sourceCombo, "选择要投到手机上的屏幕或电脑窗口。");
+        _toolTip.SetToolTip(_sourceCombo, "窗口投射：选择主屏或电脑窗口（原有功能）。扩展显示器：选择虚拟屏，把手机当作第二扩展屏。");
+        _toolTip.SetToolTip(_scaleButton, "点击切换虚拟屏的 Windows 显示缩放：100% → 125% → 150% → 175% → 200%");
         _toolTip.SetToolTip(_copyButton, "复制包含配对码的完整地址。");
 
         // Right: live preview and telemetry
@@ -335,7 +348,8 @@ internal sealed class MainForm : Form
         _loadingUi = true;
         try
         {
-            RefreshSourceList(_settings.SourceKind == "window" ? _settings.SourceIdentity : "screen", IntPtr.Zero);
+            string preferred = _settings.SourceKind is "window" or "display" ? _settings.SourceIdentity : "screen";
+            RefreshSourceList(preferred, IntPtr.Zero);
             _orientationCombo.SelectedIndex = Math.Clamp(_settings.Orientation, 0, 2);
             _fpsNumeric.Value = Math.Clamp(_settings.Fps, 5, 30);
             _qualityTrack.Value = Math.Clamp(_settings.Quality, 35, 95);
@@ -396,20 +410,48 @@ internal sealed class MainForm : Form
 
     private void RefreshSourceList(string? preferredKey = null, IntPtr preferredHandle = default)
     {
-        var windows = WindowCatalog.GetWindows();
         var options = new List<SourceOption>
         {
             new()
             {
-                IsScreen = true, Key = "screen", Title = "整个屏幕（主显示器）", ProcessName = "Desktop",
-                Bounds = SystemInformation.VirtualScreen,
+                Kind = SourceOptionKind.PrimaryScreen, Key = "screen", Title = "整个屏幕（主显示器）",
+                ProcessName = "Desktop", Bounds = DisplayCatalog.PrimaryBounds,
             },
         };
-        foreach (var window in windows)
+        var extended = DisplayCatalog.GetScreens()
+            .Where(screen => !screen.Primary)
+            .OrderBy(screen => screen.Bounds.Left)
+            .ThenBy(screen => screen.Bounds.Top)
+            .ToList();
+        foreach (var screen in extended)
         {
             options.Add(new SourceOption
             {
-                IsScreen = false, Handle = window.Handle, Key = window.Key,
+                Kind = SourceOptionKind.ExtendedDisplay,
+                Key = "display:" + screen.DeviceName,
+                Title = $"扩展显示器 · {screen.Bounds.Width} × {screen.Bounds.Height}（{DisplayCatalog.ShortName(screen.DeviceName)}）",
+                ProcessName = "Display",
+                Bounds = screen.Bounds,
+                DisplayDeviceName = screen.DeviceName,
+            });
+        }
+        if (extended.Count == 0)
+        {
+            // A selectable offer keeps the virtual-display setup discoverable
+            // without taking away the original window-projection sources.
+            options.Add(new SourceOption
+            {
+                Kind = SourceOptionKind.InstallVirtualDisplay,
+                Key = "display:install",
+                Title = "② 扩展显示器（点此安装虚拟显示驱动）",
+                ProcessName = "Setup",
+            });
+        }
+        foreach (var window in WindowCatalog.GetWindows())
+        {
+            options.Add(new SourceOption
+            {
+                Kind = SourceOptionKind.Window, Handle = window.Handle, Key = window.Key,
                 Title = window.Title, ProcessName = window.ProcessName, Bounds = window.Bounds,
             });
         }
@@ -419,15 +461,24 @@ internal sealed class MainForm : Form
         {
             if (preferredHandle != IntPtr.Zero)
             {
-                int byHandle = options.FindIndex(o => !o.IsScreen && o.Handle == preferredHandle);
+                int byHandle = options.FindIndex(o => o.IsWindow && o.Handle == preferredHandle);
                 if (byHandle > 0) selected = byHandle;
-                else selected = options.FindIndex(o => !o.IsScreen && o.Key == preferredKey);
+                else selected = options.FindIndex(o => o.Key == preferredKey);
             }
             else
             {
-                selected = options.FindIndex(o => !o.IsScreen && o.Key == preferredKey);
+                selected = options.FindIndex(o => o.Key == preferredKey);
             }
-            if (selected < 0) selected = 0;
+            if (selected < 0)
+            {
+                // The virtual display device name can change after a reboot.
+                // Prefer another extended display over falling back to primary.
+                if (preferredKey.StartsWith("display:", StringComparison.Ordinal))
+                {
+                    selected = options.FindIndex(o => o.IsExtendedDisplay);
+                }
+                if (selected < 0) selected = 0;
+            }
         }
 
         _sourceOptions.Clear();
@@ -443,15 +494,23 @@ internal sealed class MainForm : Form
     {
         var previous = _sourceCombo.SelectedItem as SourceOption;
         _loadingUi = true;
-        try { RefreshSourceList(previous?.Key ?? "screen", previous is { IsScreen: false } ? previous.Handle : IntPtr.Zero); }
+        try { RefreshSourceList(previous?.Key ?? "screen", previous is { IsWindow: true } ? previous.Handle : IntPtr.Zero); }
         finally { _loadingUi = false; }
-        ApplyUiToRuntime();
-        _logMessage = "已刷新可投屏的窗口列表";
+        if (_sourceCombo.SelectedItem is not SourceOption refreshed || !refreshed.IsInstallOffer)
+        {
+            ApplyUiToRuntime();
+        }
+        _logMessage = "已刷新可投射的窗口和显示器列表";
     }
 
     private void OnSourceSelectionChanged()
     {
         if (_loadingUi) return;
+        if (_sourceCombo.SelectedItem is SourceOption option && option.IsInstallOffer)
+        {
+            _ = OfferVirtualDisplayInstallAsync();
+            return;
+        }
         ApplyUiToRuntime();
     }
 
@@ -464,7 +523,7 @@ internal sealed class MainForm : Form
 
     private CaptureSettings BuildSettingsFromUi()
     {
-        if (_sourceCombo.SelectedItem is not SourceOption option) return _currentSettings;
+        if (_sourceCombo.SelectedItem is not SourceOption option || option.IsInstallOffer) return _currentSettings;
         OrientationMode orientation = _orientationCombo.SelectedIndex switch
         {
             1 => OrientationMode.Portrait,
@@ -472,7 +531,7 @@ internal sealed class MainForm : Form
             _ => OrientationMode.FollowPhone,
         };
         bool sourceLandscape = option.Bounds.Width >= option.Bounds.Height;
-        if (!option.IsScreen && NativeMethods.IsWindow(option.Handle) && NativeMethods.GetWindowRect(option.Handle, out var rect))
+        if (option.IsWindow && NativeMethods.IsWindow(option.Handle) && NativeMethods.GetWindowRect(option.Handle, out var rect))
         {
             sourceLandscape = rect.Width >= rect.Height;
         }
@@ -482,28 +541,218 @@ internal sealed class MainForm : Form
             OrientationMode.Landscape => true,
             _ => _server.ClientLandscape ?? sourceLandscape,
         };
+        CaptureSourceKind sourceKind = option.Kind switch
+        {
+            SourceOptionKind.Window => CaptureSourceKind.Window,
+            SourceOptionKind.ExtendedDisplay => CaptureSourceKind.ExtendedDisplay,
+            _ => CaptureSourceKind.PrimaryScreen,
+        };
         return new CaptureSettings(
-            option.IsScreen, option.Handle, orientation, landscape,
+            sourceKind, option.Handle, option.DisplayDeviceName, orientation, landscape,
             (int)_fpsNumeric.Value, _qualityTrack.Value, _cursorCheck.Checked, _inputCheck.Checked);
     }
 
     private void ApplyUiToRuntime()
     {
         if (_loadingUi || _sourceCombo is null) return;
+        if (_sourceCombo.SelectedItem is not SourceOption selected || selected.IsInstallOffer) return;
         var next = BuildSettingsFromUi();
         _currentSettings = next;
         _capture.UpdateSettings(next);
-        _settings.SourceKind = next.IsScreen ? "screen" : "window";
-        if (_sourceCombo.SelectedItem is SourceOption selected)
+        _settings.SourceKind = next.SourceKind switch
         {
-            _settings.SourceIdentity = selected.Key;
-            _sourceDisplayName = selected.IsScreen ? "整个屏幕（主显示器）" : selected.Title;
-        }
+            CaptureSourceKind.Window => "window",
+            CaptureSourceKind.ExtendedDisplay => "display",
+            _ => "screen",
+        };
+        _settings.SourceIdentity = selected.Key;
+        _sourceDisplayName = selected.Title;
+        _appliedSourceKey = selected.Key;
+        _appliedSourceHandle = selected.Handle;
         _settings.Orientation = (int)next.Orientation;
         _settings.Fps = next.MaxFps;
         _settings.Quality = next.JpegQuality;
         _settings.ShowCursor = next.ShowCursor;
         _settings.InputEnabled = next.InputEnabled;
+        if (selected.IsExtendedDisplay &&
+            (string.Equals(selected.DisplayDeviceName, _settings.VirtualDisplayDeviceName, StringComparison.OrdinalIgnoreCase) ||
+             (selected.Bounds.Width == 720 && selected.Bounds.Height == 1280)))
+        {
+            _settings.VirtualDisplayDeviceName = selected.DisplayDeviceName;
+        }
+        UpdateDisplayScaleButton();
+    }
+
+    private static readonly int[] DisplayScaleSteps = [100, 125, 150, 175, 200];
+
+    private bool IsVirtualDisplaySelected(out SourceOption option)
+    {
+        option = null!;
+        if (_sourceCombo.SelectedItem is not SourceOption selected) return false;
+        if (!selected.IsExtendedDisplay) return false;
+        bool knownVirtual = !string.IsNullOrEmpty(_settings.VirtualDisplayDeviceName) &&
+            string.Equals(selected.DisplayDeviceName, _settings.VirtualDisplayDeviceName, StringComparison.OrdinalIgnoreCase);
+        bool defaultShape = selected.Bounds.Width == 720 && selected.Bounds.Height == 1280;
+        if (!knownVirtual && !defaultShape) return false;
+        option = selected;
+        return true;
+    }
+
+    private void UpdateDisplayScaleButton()
+    {
+        if (_scaleButton is null) return;
+        bool show = IsVirtualDisplaySelected(out _);
+        _scaleButton.Visible = show;
+        if (show) _scaleButton.Text = $"缩放 {_settings.DisplayScale}%";
+    }
+
+    private async Task OnDisplayScaleClickedAsync()
+    {
+        if (_changingDisplayScale || !IsVirtualDisplaySelected(out var option)) return;
+        int index = Array.IndexOf(DisplayScaleSteps, _settings.DisplayScale);
+        int next = index < 0 ? 150 : DisplayScaleSteps[(index + 1) % DisplayScaleSteps.Length];
+        _changingDisplayScale = true;
+        _scaleButton.Enabled = false;
+        _scaleButton.Text = "正在调整…";
+        try
+        {
+            var result = await DisplayScaleService.SetAsync(option.DisplayDeviceName, next);
+            if (!result.Success)
+            {
+                MessageBox.Show(this, "调整扩展屏缩放失败：\n\n" + result.Message,
+                    "扩展显示器缩放", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            _settings.DisplayScale = next;
+            _logMessage = $"扩展屏缩放已设为 {next}%";
+            _loadingUi = true;
+            try { RefreshSourceList(option.Key, IntPtr.Zero); }
+            finally { _loadingUi = false; }
+            ApplyUiToRuntime();
+            UpdateStatusUi();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "调整扩展屏缩放失败：\n\n" + ex.Message,
+                "扩展显示器缩放", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _scaleButton.Enabled = true;
+            _changingDisplayScale = false;
+            UpdateDisplayScaleButton();
+        }
+    }
+
+    private async Task OfferVirtualDisplayInstallAsync()
+    {
+        if (_installingDisplay) return;
+        var answer = MessageBox.Show(this,
+            "「扩展显示器」需要先安装一次性的虚拟显示驱动。\n\n" +
+            "驱动：Virtual Display Driver（开源，MIT 许可，已签名）\n" +
+            "随本软件附带；安装需要管理员权限，Windows 会弹出 UAC 确认。\n\n" +
+            "安装只追加一块 720 × 1280 的虚拟显示器，不会改动你原有的窗口投射设置。\n\n" +
+            "现在安装并启用「扩展显示器」吗？",
+            "启用扩展显示器", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
+        if (answer != DialogResult.Yes)
+        {
+            RestoreAppliedSourceSelection();
+            return;
+        }
+        await InstallVirtualDisplayAsync();
+    }
+
+    private void RestoreAppliedSourceSelection()
+    {
+        _loadingUi = true;
+        try { RefreshSourceList(_appliedSourceKey, _appliedSourceHandle); }
+        finally { _loadingUi = false; }
+    }
+
+    private async Task InstallVirtualDisplayAsync()
+    {
+        if (_installingDisplay) return;
+        _installingDisplay = true;
+        var existingDisplays = DisplayCatalog.GetScreens().Select(screen => screen.DeviceName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var previousCursor = Cursor.Current;
+        Cursor.Current = Cursors.WaitCursor;
+        _sourceCombo.Enabled = false;
+        _refreshButton.Enabled = false;
+        _logMessage = "正在安装虚拟显示驱动（请在弹出的 UAC 窗口点“是”）…";
+        UpdateStatusUi();
+        try
+        {
+            var result = await VirtualDisplayInstaller.InstallAsync();
+            if (!result.Success)
+            {
+                RestoreAppliedSourceSelection();
+                _logMessage = "虚拟显示驱动安装未完成";
+                MessageBox.Show(this, "虚拟显示驱动未安装成功。\n\n" + result.Message,
+                    "扩展显示器", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            Screen? added = null;
+            for (int attempt = 0; attempt < 20 && added is null; attempt++)
+            {
+                added = FindNewPortraitDisplay(existingDisplays);
+                if (added is null) await Task.Delay(400);
+            }
+
+            if (added is null)
+            {
+                RestoreAppliedSourceSelection();
+                _logMessage = "驱动已安装，等待 Windows 启用虚拟屏";
+                MessageBox.Show(this,
+                    "驱动已经安装，但 Windows 还没有启用新的虚拟显示器。\n\n" +
+                    "请打开 Windows“设置 → 系统 → 显示”，确认虚拟屏（VDD by MTT）已设置为“扩展这些显示器”，" +
+                    "然后回到本软件点“刷新”并在显示来源里选择它。\n\n" +
+                    "为保留你原有的屏幕配置，本软件不会自动切换投影模式或改动现有布局。",
+                    "扩展显示器", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            _settings.VirtualDisplayDeviceName = added.DeviceName;
+            var scaleResult = await DisplayScaleService.SetAsync(added.DeviceName, _settings.DisplayScale);
+            if (!scaleResult.Success)
+            {
+                _logMessage = "已添加虚拟屏；缩放由 Windows 保持默认（" + scaleResult.Message + "）";
+            }
+
+            _loadingUi = true;
+            try { RefreshSourceList("display:" + added.DeviceName, IntPtr.Zero); }
+            finally { _loadingUi = false; }
+            ApplyUiToRuntime();
+            _logMessage = "扩展显示器已添加并选中：" + _sourceDisplayName;
+            MessageBox.Show(this,
+                "扩展显示器已添加并选中。\n\n" +
+                "现在可以把任意窗口拖到这块“扩展显示器”，手机显示的就是它；原来的窗口投射和已有主显示器保持不变。\n\n" +
+                "如果排列不对，可以在 Windows“显示设置”里调整虚拟屏的位置（建议放在已有的两块屏幕之后）。",
+                "扩展显示器", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            UpdateStatusUi();
+        }
+        catch (Exception ex)
+        {
+            RestoreAppliedSourceSelection();
+            _logMessage = "安装扩展显示器时出错";
+            MessageBox.Show(this, "安装扩展显示器失败：\n\n" + ex.Message,
+                "扩展显示器", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _sourceCombo.Enabled = true;
+            _refreshButton.Enabled = true;
+            Cursor.Current = previousCursor;
+            _installingDisplay = false;
+        }
+    }
+
+    private static Screen? FindNewPortraitDisplay(HashSet<string> existing)
+    {
+        return DisplayCatalog.GetScreens().FirstOrDefault(screen =>
+            !screen.Primary && !existing.Contains(screen.DeviceName) &&
+            screen.Bounds.Width == 720 && screen.Bounds.Height == 1280);
     }
 
     private void OnClientStateChanged()
@@ -738,7 +987,7 @@ internal sealed class MainForm : Form
 
         long shownSequence = latest?.Sequence ?? 0;
         int viewerCount = _server.ViewerCount;
-        _statsLine.Text = $"{_fps:0.0} fps   ·   已发送 {shownSequence} 帧   ·   {viewerCount} 个观看端";
+        _statsLine.Text = $"{_fps:0.0} fps   ·   已发送 {shownSequence} 帧   ·   {viewerCount} 个观看端   ·   手机拉取 {_server.SnapshotRequestFps:0.0} fps";
 
         if (_running && viewerCount > 0 && latest is not null)
         {
@@ -942,6 +1191,7 @@ internal sealed class MainForm : Form
         }
         catch { }
         _capture.Dispose();
+        VirtualDisplayPowerService.Set(false, message => { });
         _uiTimer.Dispose();
         _toolTip.Dispose();
         _formCts.Dispose();

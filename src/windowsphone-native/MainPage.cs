@@ -1,8 +1,14 @@
 using System;
+using System.Globalization;
+using System.IO;
 using System.IO.IsolatedStorage;
+using System.Net;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Navigation;
 using Microsoft.Phone.Controls;
 using Microsoft.Phone.Shell;
@@ -30,6 +36,7 @@ namespace LumiaSecondScreen
 
         private Grid _viewer;
         private WebBrowser _browser;
+        private Image _nativeFrame;
         private Border _overlay;
         private StackPanel _overlayPanel;
         private TextBlock _title;
@@ -49,6 +56,7 @@ namespace LumiaSecondScreen
         private TextBlock _safetyStatus;
         private CheckBox _autoConnectCheck;
         private CheckBox _keepAwakeCheck;
+        private CheckBox _nativeViewerCheck;
         private RadioButton _safeOff;
         private RadioButton _safeStandard;
         private RadioButton _safeWide;
@@ -66,11 +74,22 @@ namespace LumiaSecondScreen
         private bool _viewerActive;
         private bool _browserReady;
         private bool _activated;
+        private bool _nativeTrialPending;
+        private bool _useNativeViewer = true;
+        private bool _nativeActive;
+        private bool _nativeConnected;
+        private bool _nativeTouching;
+        private int _nativeGeneration;
+        private int _nativeRequestSerial;
+        private DateTime _nativeLastMoveUtc = DateTime.MinValue;
+        private WebClient _nativeDownload;
 
         public MainPage()
         {
             InitializeComponent();
             LoadSettings();
+            Touch.FrameReported += OnNativeTouchFrame;
+            OrientationChanged += OnPageOrientationChanged;
             SupportedOrientations = SupportedPageOrientation.PortraitOrLandscape;
             Background = ThemeBrush("PhoneBackgroundBrush", Color.FromArgb(255, 0, 0, 0));
 
@@ -226,6 +245,17 @@ namespace LumiaSecondScreen
             _autoConnectCheck.Unchecked += OnAutoConnectChanged;
             panel.Children.Add(_autoConnectCheck);
 
+            _nativeViewerCheck = new CheckBox
+            {
+                Content = "使用原生画面渲染（更流畅）",
+                IsChecked = _useNativeViewer,
+                FontSize = 18,
+                Margin = new Thickness(-8, 2, 0, 0)
+            };
+            _nativeViewerCheck.Checked += OnNativeViewerChanged;
+            _nativeViewerCheck.Unchecked += OnNativeViewerChanged;
+            panel.Children.Add(_nativeViewerCheck);
+
             _keepAwakeCheck = new CheckBox
             {
                 Content = "副屏显示时保持屏幕常亮",
@@ -322,6 +352,15 @@ namespace LumiaSecondScreen
             _browser.LoadCompleted += OnBrowserLoadCompleted;
             _browser.NavigationFailed += OnBrowserNavigationFailed;
             _viewer.Children.Add(_browser);
+
+            _nativeFrame = new Image
+            {
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
+                Visibility = Visibility.Collapsed
+            };
+            _viewer.Children.Add(_nativeFrame);
 
             _overlay = new Border
             {
@@ -425,6 +464,8 @@ namespace LumiaSecondScreen
                 }
                 if (storage.TryGetValue("AutoConnect", out value) && value is bool) _autoConnect = (bool)value;
                 if (storage.TryGetValue("KeepAwake", out value) && value is bool) _keepAwake = (bool)value;
+                if (storage.TryGetValue("UseNativeViewer", out value) && value is bool) _useNativeViewer = (bool)value;
+                if (!storage.TryGetValue("NativeViewerTrial", out value)) _nativeTrialPending = true;
                 if (storage.TryGetValue("SafeArea", out value) && value is int)
                 {
                     int inset = (int)value;
@@ -432,6 +473,29 @@ namespace LumiaSecondScreen
                 }
             }
             catch { }
+            try
+            {
+                var store = IsolatedStorageFile.GetUserStoreForApplication();
+                if (store.FileExists("host.txt"))
+                {
+                    string imported;
+                    using (var reader = new StreamReader(store.OpenFile("host.txt", FileMode.Open, FileAccess.Read)))
+                    {
+                        imported = reader.ReadToEnd().Trim();
+                    }
+                    string normalized = NormalizeHost(imported);
+                    if (normalized != null)
+                    {
+                        _hostUrl = normalized;
+                        _autoConnect = true;
+                        _useNativeViewer = true;
+                        SaveSettings();
+                    }
+                    store.DeleteFile("host.txt");
+                }
+            }
+            catch { }
+            NativeLog("LoadSettings auto=" + _autoConnect + " native=" + _useNativeViewer + " trialPending=" + _nativeTrialPending + " urlHost=" + GetNativeHostForLog());
         }
 
         private void SaveSettings()
@@ -442,6 +506,7 @@ namespace LumiaSecondScreen
                 storage["HostUrl"] = _hostUrl;
                 storage["AutoConnect"] = _autoConnect;
                 storage["KeepAwake"] = _keepAwake;
+                storage["UseNativeViewer"] = _useNativeViewer;
                 storage["SafeArea"] = _safeArea;
                 storage.Save();
             }
@@ -471,6 +536,7 @@ namespace LumiaSecondScreen
                 _settingsAddressBox.Text = _hostUrl;
                 if (_autoConnectCheck != null) _autoConnectCheck.IsChecked = _autoConnect;
                 if (_keepAwakeCheck != null) _keepAwakeCheck.IsChecked = _keepAwake;
+                if (_nativeViewerCheck != null) _nativeViewerCheck.IsChecked = _useNativeViewer;
                 if (_safeOff != null) _safeOff.IsChecked = _safeArea == 0;
                 if (_safeStandard != null) _safeStandard.IsChecked = _safeArea == 16;
                 if (_safeWide != null) _safeWide.IsChecked = _safeArea == 32;
@@ -490,14 +556,29 @@ namespace LumiaSecondScreen
             _homeHost.Text = "电脑地址：" + _hostUrl;
             _homeSummary.Text = "安全区：" + (_safeArea == 0 ? "关闭" : _safeArea == 16 ? "标准" : "宽")
                 + "   ·   保持常亮：" + (_keepAwake ? "开" : "关")
+                + "   ·   原生渲染：" + (_useNativeViewer ? "开" : "关")
                 + "   ·   启动后自动进入：" + (_autoConnect ? "开" : "关");
         }
 
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
             ApplyFullScreen(false);
+            NativeLog("OnLoaded activated=" + _activated + " auto=" + _autoConnect + " native=" + _useNativeViewer + " trial=" + _nativeTrialPending);
             if (_activated) return;
             _activated = true;
+            if (_nativeTrialPending)
+            {
+                try
+                {
+                    var storage = IsolatedStorageSettings.ApplicationSettings;
+                    storage["NativeViewerTrial"] = true;
+                    storage.Save();
+                }
+                catch { }
+                _nativeTrialPending = false;
+                StartViewer();
+                return;
+            }
             if (_autoConnect)
             {
                 StartViewer();
@@ -507,6 +588,7 @@ namespace LumiaSecondScreen
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
             _watchdog.Stop();
+            StopNativeViewer();
             try { PhoneApplicationService.Current.UserIdleDetectionMode = IdleDetectionMode.Enabled; } catch { }
             base.OnNavigatedFrom(e);
         }
@@ -579,6 +661,14 @@ namespace LumiaSecondScreen
             UpdateHomeSummary();
         }
 
+        private void OnNativeViewerChanged(object sender, RoutedEventArgs e)
+        {
+            if (!_ready) return;
+            _useNativeViewer = _nativeViewerCheck.IsChecked == true;
+            SaveSettings();
+            UpdateHomeSummary();
+        }
+
         private void OnSafeAreaChanged(object sender, RoutedEventArgs e)
         {
             if (!_ready) return;
@@ -600,6 +690,7 @@ namespace LumiaSecondScreen
             if (_browser == null) return;
             Thickness inset = new Thickness(_safeArea);
             _browser.Margin = inset;
+            if (_nativeFrame != null) _nativeFrame.Margin = inset;
             _overlay.Margin = inset;
             _menuButton.Margin = new Thickness(0, _safeArea + 8, _safeArea + 8, 0);
         }
@@ -648,12 +739,18 @@ namespace LumiaSecondScreen
             UpdateHomeSummary();
             _urls = _hostUrl == DefaultHost ? new[] { DefaultHost, FallbackHost } : new[] { _hostUrl };
             _attempt = 0;
+            if (_useNativeViewer)
+            {
+                StartNativeViewer();
+                return;
+            }
             TryNext();
         }
 
         private void ReturnToMenu()
         {
             _watchdog.Stop();
+            StopNativeViewer();
             _viewerActive = false;
             _browserReady = false;
             _overlay.Visibility = Visibility.Collapsed;
@@ -731,6 +828,11 @@ namespace LumiaSecondScreen
 
         private void OnRetryClick(object sender, RoutedEventArgs e)
         {
+            if (_useNativeViewer)
+            {
+                StartViewer();
+                return;
+            }
             _browserReady = false;
             _attempt = 0;
             _overlay.Visibility = Visibility.Visible;
@@ -755,6 +857,11 @@ namespace LumiaSecondScreen
             _urls = new[] { _hostUrl };
             SaveSettings();
             UpdateHomeSummary();
+            if (_useNativeViewer)
+            {
+                StartViewer();
+                return;
+            }
             _browserReady = false;
             _attempt = 0;
             _overlay.Visibility = Visibility.Visible;

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/2010/manifest" xmlns:m2="http://schemas.microsoft.com/appx/2013/manifest" xmlns:m3="http://schemas.microsoft.com/appx/2014/manifest" xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest">
+  <Identity Name="d62f3c56-2b31-4e1a-9b0e-7b4eadd55f04" Publisher="CN=LumiaH264Probe" Version="1.4.0.0" />
+  <mp:PhoneIdentity PhoneProductId="d62f3c56-2b31-4e1a-9b0e-7b4eadd55f04" PhonePublisherId="00000000-0000-0000-0000-000000000000" />
+  <Properties>
+    <DisplayName>Lumia 副屏 H.264</DisplayName>
+    <PublisherDisplayName>Lumia Second Screen</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+  <Prerequisites>
+    <OSMinVersion>6.3.1</OSMinVersion>
+    <OSMaxVersionTested>6.3.1</OSMaxVersionTested>
+  </Prerequisites>
+  <Resources><Resource Language="x-generate" /></Resources>
+  <Applications>
+    <Application Id="App" Executable="$targetnametoken$.exe" EntryPoint="LumiaH264Probe.App">
+      <m3:VisualElements DisplayName="Lumia 副屏 H.264" Square150x150Logo="Assets\Logo.png" Square44x44Logo="Assets\SmallLogo.png" Description="H.264 流畅模式" ForegroundText="light" BackgroundColor="#0c4a6e">
+        <m3:DefaultTile Wide310x150Logo="Assets\WideLogo.png" Square71x71Logo="Assets\Square71x71Logo.png" />
+        <m3:SplashScreen Image="Assets\WideLogo.png" BackgroundColor="#0c4a6e" />
+        <m3:ApplicationView MinWidth="width320" />
+      </m3:VisualElements>
+    </Application>
+  </Applications>
+  <Capabilities><Capability Name="internetClientServer" /><Capability Name="privateNetworkClientServer" /></Capabilities>
+</Package>

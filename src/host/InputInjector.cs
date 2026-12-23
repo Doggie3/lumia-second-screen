@@ -6,6 +6,12 @@ internal sealed class InputInjector
     private readonly CaptureEngine _capture;
     private readonly object _gate = new();
     private bool _leftButtonDown;
+    private bool _restoreCursor;
+    private int _restoreCursorX;
+    private int _restoreCursorY;
+    private int _injectedCursorX;
+    private int _injectedCursorY;
+    private bool _injectedCursorValid;
 
     public InputInjector(CaptureEngine capture) => _capture = capture;
 
@@ -27,20 +33,24 @@ internal sealed class InputInjector
             switch (touch.Action)
             {
                 case "down":
-                    if (_leftButtonDown) NativeMethods.mouse_event(NativeMethods.MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
+                    if (_leftButtonDown) ReleaseLocked();
+                    RememberCursorBeforeGesture();
                     _leftButtonDown = true;
-                    NativeMethods.SetCursorPos(screenX, screenY);
+                    MoveInjectedCursor(screenX, screenY);
                     NativeMethods.mouse_event(NativeMethods.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, UIntPtr.Zero);
                     return true;
                 case "move":
                     if (!_leftButtonDown) return true;
-                    NativeMethods.SetCursorPos(screenX, screenY);
+                    if (!CursorIsAtInjectedPosition()) _restoreCursor = false;
+                    MoveInjectedCursor(screenX, screenY);
                     return true;
                 case "up":
                     if (!_leftButtonDown) return true;
-                    NativeMethods.SetCursorPos(screenX, screenY);
+                    if (!CursorIsAtInjectedPosition()) _restoreCursor = false;
+                    MoveInjectedCursor(screenX, screenY);
                     NativeMethods.mouse_event(NativeMethods.MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
                     _leftButtonDown = false;
+                    RestoreCursorIfUntouched();
                     return true;
                 case "cancel":
                     ReleaseLocked();
@@ -57,8 +67,64 @@ internal sealed class InputInjector
 
     private void ReleaseLocked()
     {
-        if (!_leftButtonDown) return;
-        NativeMethods.mouse_event(NativeMethods.MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
-        _leftButtonDown = false;
+        if (_leftButtonDown)
+        {
+            NativeMethods.mouse_event(NativeMethods.MOUSEEVENTF_LEFTUP, 0, 0, 0, UIntPtr.Zero);
+            _leftButtonDown = false;
+            RestoreCursorIfUntouched();
+        }
+        else
+        {
+            _restoreCursor = false;
+            _injectedCursorValid = false;
+        }
+    }
+
+    private void RememberCursorBeforeGesture()
+    {
+        NativeMethods.POINT point;
+        if (NativeMethods.GetCursorPos(out point))
+        {
+            _restoreCursorX = point.X;
+            _restoreCursorY = point.Y;
+            _restoreCursor = true;
+        }
+        else
+        {
+            _restoreCursor = false;
+        }
+        _injectedCursorValid = false;
+    }
+
+    private void MoveInjectedCursor(int x, int y)
+    {
+        if (NativeMethods.SetCursorPos(x, y))
+        {
+            _injectedCursorX = x;
+            _injectedCursorY = y;
+            _injectedCursorValid = true;
+        }
+        else
+        {
+            _injectedCursorValid = false;
+        }
+    }
+
+    private bool CursorIsAtInjectedPosition()
+    {
+        if (!_injectedCursorValid) return false;
+        NativeMethods.POINT point;
+        return NativeMethods.GetCursorPos(out point)
+            && point.X == _injectedCursorX && point.Y == _injectedCursorY;
+    }
+
+    private void RestoreCursorIfUntouched()
+    {
+        if (_restoreCursor && CursorIsAtInjectedPosition())
+        {
+            NativeMethods.SetCursorPos(_restoreCursorX, _restoreCursorY);
+        }
+        _restoreCursor = false;
+        _injectedCursorValid = false;
     }
 }

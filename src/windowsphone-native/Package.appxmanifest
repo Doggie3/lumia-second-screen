@@ -6,7 +6,7 @@
   xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest"
   xmlns:build="http://schemas.microsoft.com/developer/appx/2012/build"
   IgnorableNamespaces="build">
-  <Identity Name="6e8d49c2-1b77-4a60-9b5d-7e2143f10a21" Publisher="CN=LumiaSecondScreen" Version="1.2.0.0" ProcessorArchitecture="neutral" />
+  <Identity Name="6e8d49c2-1b77-4a60-9b5d-7e2143f10a21" Publisher="CN=LumiaSecondScreen" Version="1.4.0.0" ProcessorArchitecture="neutral" />
   <mp:PhoneIdentity PhoneProductId="7a1de02d-2c3e-4f6c-9d4a-52f02a9a81e1" PhonePublisherId="8de02d83-9ae8-4221-a5e0-6a3d74b2d9f5" />
   <Properties>
     <DisplayName>Lumia 副屏</DisplayName>

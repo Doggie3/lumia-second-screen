@@ -12,8 +12,8 @@
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <ApplicationDefaultFont>Microsoft YaHei UI, 9.5pt</ApplicationDefaultFont>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
-    <Version>1.0.0</Version>
-    <FileVersion>1.0.0.0</FileVersion>
+    <Version>1.4.0</Version>
+    <FileVersion>1.4.0.0</FileVersion>
     <AssemblyTitle>Lumia 副屏</AssemblyTitle>
     <Product>Lumia Second Screen</Product>
     <Description>把 Windows 桌面或单个窗口实时显示在 Windows Phone 8.1 手机上</Description>
@@ -22,5 +22,7 @@
   <ItemGroup>
     <EmbeddedResource Include="..\phone\web\*.*" LogicalName="LumiaSecondScreen.web.%(Filename)%(Extension)" />
     <None Include="..\..\scripts\bridge_relay.py" Link="bridge_relay.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\..\resources\virtual-display\**\*" Link="virtual-display\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\..\resources\h264\**\*" Link="h264\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

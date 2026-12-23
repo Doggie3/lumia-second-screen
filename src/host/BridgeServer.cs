@@ -25,7 +25,9 @@ internal sealed class BridgeServer : IAsyncDisposable
     private readonly Action<string>? _log;
     private readonly Action? _clientStateChanged;
     private readonly bool _useRelay;
+    private readonly H264StreamService _h264Stream;
     private readonly ConcurrentDictionary<Task, byte> _clientTasks = new();
+    private readonly ConcurrentQueue<long> _snapshotRequestTicks = new();
     private readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web);
     private TcpListener? _listener;
     private UdpClient? _udp;
@@ -34,6 +36,7 @@ internal sealed class BridgeServer : IAsyncDisposable
     private Task? _discoveryTask;
     private int _activeClients;
     private long _lastFrameRequestTick;
+    private long _snapshotRequests;
     private long _startedAtTicks;
 
     public BridgeServer(
@@ -49,11 +52,13 @@ internal sealed class BridgeServer : IAsyncDisposable
         _log = log;
         _clientStateChanged = clientStateChanged;
         _useRelay = useRelay;
+        _h264Stream = new H264StreamService(settingsProvider, log);
     }
 
     public bool IsRunning => _cts is { IsCancellationRequested: false };
     public int Port => DefaultPort;
     public int ActiveClients => Math.Max(0, Volatile.Read(ref _activeClients));
+    public double SnapshotRequestFps => SnapshotRequestRate();
     public int ViewerCount
     {
         get
@@ -232,6 +237,9 @@ internal sealed class BridgeServer : IAsyncDisposable
             case "/snapshot.jpg":
                 await ServeSnapshotAsync(stream, cancellationToken).ConfigureAwait(false);
                 break;
+            case "/live.h264":
+                await ServeH264Async(stream, cancellationToken).ConfigureAwait(false);
+                break;
             case "/api/status":
                 await WriteJsonAsync(stream, 200, BuildStatus(), cancellationToken).ConfigureAwait(false);
                 break;
@@ -255,7 +263,21 @@ internal sealed class BridgeServer : IAsyncDisposable
         status.Clients = viewers;
         status.State = !IsRunning ? "stopped" : viewers > 0 ? "connected" : "waiting";
         status.UptimeSeconds = (long)Uptime.TotalSeconds;
+        status.SnapshotRequests = Interlocked.Read(ref _snapshotRequests);
+        status.SnapshotFps = SnapshotRequestRate();
         return status;
+    }
+
+    private double SnapshotRequestRate()
+    {
+        long now = Environment.TickCount64;
+        var ticks = _snapshotRequestTicks.ToArray();
+        int first = 0;
+        while (first < ticks.Length && now - ticks[first] > 5000) first++;
+        int count = ticks.Length - first;
+        if (count < 2) return 0;
+        long span = ticks[^1] - ticks[first];
+        return span > 0 ? (count - 1) * 1000.0 / span : 0;
     }
 
     private async Task HandleClientInfoAsync(HttpRequest request, NetworkStream stream, CancellationToken cancellationToken)
@@ -310,6 +332,9 @@ internal sealed class BridgeServer : IAsyncDisposable
     private async Task ServeSnapshotAsync(NetworkStream stream, CancellationToken cancellationToken)
     {
         Interlocked.Exchange(ref _lastFrameRequestTick, Environment.TickCount64);
+        Interlocked.Increment(ref _snapshotRequests);
+        _snapshotRequestTicks.Enqueue(Environment.TickCount64);
+        while (_snapshotRequestTicks.Count > 256) _snapshotRequestTicks.TryDequeue(out _);
         var frame = _hub.Latest;
         if (frame is null)
         {
@@ -355,7 +380,24 @@ internal sealed class BridgeServer : IAsyncDisposable
                 await stream.WriteAsync(frame.Jpeg, cancellationToken).ConfigureAwait(false);
                 await stream.WriteAsync("\r\n"u8.ToArray(), cancellationToken).ConfigureAwait(false);
                 await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                Interlocked.Increment(ref _snapshotRequests);
+                _snapshotRequestTicks.Enqueue(Environment.TickCount64);
+                while (_snapshotRequestTicks.Count > 256) _snapshotRequestTicks.TryDequeue(out _);
             }
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _activeClients);
+        }
+    }
+
+    private async Task ServeH264Async(NetworkStream stream, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref _activeClients);
+        Interlocked.Exchange(ref _lastFrameRequestTick, Environment.TickCount64);
+        try
+        {
+            await _h264Stream.ServeAsync(stream, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
